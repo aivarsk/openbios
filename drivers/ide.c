@@ -1284,8 +1284,26 @@ NODE_METHODS(ob_ide) = {
 static void
 ob_ide_ctrl_decodeunit(int *idx)
 {
+#if defined(CONFIG_SPARC64)
+	PUSH(2);
+	fword("parse-nhex");
+#else
 	fword("parse-hex");
+#endif
 }
+
+#if defined(CONFIG_SPARC64)
+static void
+ob_ide_ctrl_encodeunit(int *idx)
+{
+	static char buf[24];
+	ucell target = POP();
+	ucell lun = POP();
+
+	snprintf(buf, sizeof(buf), "%x,%x", (unsigned int)target, (unsigned int)lun);
+	push_str(buf);
+}
+#endif
 
 static void
 ob_ide_ctrl_open(int *idx)
@@ -1302,6 +1320,9 @@ NODE_METHODS(ob_ide_ctrl) = {
 	{ "open",		ob_ide_ctrl_open		},
 	{ "close",		ob_ide_ctrl_close		},
 	{ "decode-unit",	ob_ide_ctrl_decodeunit  },
+#if defined(CONFIG_SPARC64)
+	{ "encode-unit",	ob_ide_ctrl_encodeunit  },
+#endif
 	{ "dma-alloc",		ob_ide_dma_alloc	},
 	{ "dma-free",		ob_ide_dma_free		},
 	{ "dma-map-in",		ob_ide_dma_map_in	},
@@ -1404,6 +1425,13 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 
 		ob_ide_identify_drives(chan);
 
+#if defined(CONFIG_SPARC64)
+		dnode = get_cur_dev();
+
+		BIND_NODE_METHODS(dnode, ob_ide_ctrl);
+		set_int_property(dnode, "#address-cells", 2);
+		set_int_property(dnode, "#size-cells", 0);
+#else
 		fword("new-device");
 		dnode = get_cur_dev();
 
@@ -1431,6 +1459,7 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 
 		push_str(DEV_TYPE);
 		fword("device-type");
+#endif
 
 		IDE_DPRINTF(DEV_NAME": [io ports 0x%x-0x%x,0x%x]\n",
 		            current_channel, chan->io_regs[0],
@@ -1464,12 +1493,35 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 
 			fword("new-device");
 			dnode = get_cur_dev();
+#if defined(CONFIG_SPARC64)
+			{
+				int target = i * 2 + j;
+				props[0] = __cpu_to_be32(target);
+				props[1] = 0;
+				set_property(dnode, "reg", (char *)props, 2 * sizeof(props[0]));
+				push_str(media);
+				fword("device-name");
+				push_str("block");
+				fword("device-type");
+				set_property(dnode, "class_prop",
+					     drive->type == ide_type_atapi ? "atapi" : "ata",
+					     drive->type == ide_type_atapi ? 6 : 4);
+				props[0] = __cpu_to_be32(target);
+				set_property(dnode, "target", (char *)props, sizeof(props[0]));
+				props[0] = 0;
+				set_property(dnode, "lun", (char *)props, sizeof(props[0]));
+				set_property(dnode, "compatible",
+					     drive->type == ide_type_atapi ? "ide-cdrom" : "ide-disk",
+					     drive->type == ide_type_atapi ? 10 : 9);
+			}
+#else
 			set_int_property(dnode, "reg", j);
 			push_str(media);
 			fword("device-name");
 
 			push_str("block");
 			fword("device-type");
+#endif
 
 			PUSH(pointer2cell(drive));
 			feval("value drive");
@@ -1489,7 +1541,9 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 				set_hd_alias(nodebuff);
 		}
 
+#if !defined(CONFIG_SPARC64)
 		fword("finish-device");
+#endif
 	}
 
 	return 0;
