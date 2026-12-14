@@ -390,7 +390,7 @@ reload_DMMU_tlb:
 	wrpr	%g7, %pstate	
 
 	call	dtlb_miss_handler
-	 nop
+	 mov	%g1, %o0
 
 	/* Disable interrupts */
 	rdpr	%pstate, %g7
@@ -476,7 +476,7 @@ reload_IMMU_tlb:
 	wrpr	%g7, %pstate	
 
 	call	itlb_miss_handler
-	 nop
+	 mov	%g1, %o0
 
 	/* Disable interrupts */
 	rdpr	%pstate, %g7
