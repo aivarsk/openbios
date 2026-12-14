@@ -808,6 +808,34 @@ dma_sync(void)
 extern volatile uint64_t *obp_ticks_pointer;
 
 static void
+sabre_encode_unit(void)
+{
+    ucell id = POP();
+    ucell lun = POP();
+    static char buf[24];
+
+    if (id == 0x1fe)
+        id = 0x1f;
+    snprintf(buf, sizeof(buf), "%x,%x", (unsigned int)id, (unsigned int)lun);
+    push_str(buf);
+}
+
+static void
+sabre_decode_unit(void)
+{
+    char *arg = pop_fstr_copy();
+    char *comma = strchr(arg, ',');
+    unsigned int id = strtoll(arg, NULL, 16);
+    unsigned int lun = comma ? strtoll(comma + 1, NULL, 16) : 0;
+
+    free(arg);
+    if (id == 0x1f)
+        id = 0x1fe;
+    PUSH(lun);
+    PUSH(id);
+}
+
+static void
 arch_init( void )
 {
 	openbios_init();
@@ -817,6 +845,11 @@ arch_init( void )
     feval("['] sparc64-dma-alloc to (dma-alloc)");
     bind_func("sparc64-dma-sync", dma_sync);
     feval("['] sparc64-dma-sync to (dma-sync)");
+
+    bind_func("sabre-encode-unit", sabre_encode_unit);
+    bind_func("sabre-decode-unit", sabre_decode_unit);
+    feval("['] sabre-encode-unit to (upa-encode-unit)");
+    feval("['] sabre-decode-unit to (upa-decode-unit)");
 
 #ifdef CONFIG_DRIVER_PCI
         push_str("/");

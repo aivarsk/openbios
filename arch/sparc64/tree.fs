@@ -4,15 +4,15 @@ include config.fs
 \ UPA encode/decode unit
 \ -------------------------------------------------------------------------
 
+defer (upa-decode-unit)
+defer (upa-encode-unit)
+
 : decode-unit-upa ( str len -- id lun )
-  2 parse-nhex
+  (upa-decode-unit)
 ;
 
 : encode-unit-upa ( id lun -- str len)
-  swap
-  pocket tohexstr
-  " ," pocket tmpstrcat >r
-  rot pocket tohexstr r> tmpstrcat drop
+  (upa-encode-unit)
 ;
 
 \ ---------
