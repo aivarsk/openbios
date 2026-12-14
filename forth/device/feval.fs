@@ -93,6 +93,9 @@ defer init-fcode-table
 
   r> depth! 3drop 3drop
 
+  \ Do not leak a dangling FCode "instance" flag into client Forth
+  false #instance !
+
   free-fcode-table
 
   \ restore state

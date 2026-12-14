@@ -128,7 +128,7 @@ sparc64_of_client_interface:
 	ldx	[%g5], %g3
 	setx	__context, %g6, %g7
 	stx	%g3, [%g7]
-
+	
 	/* Restore caller stack and trap table while interrupts are still
 	 * disabled (PSTATE_IE == 0, pil == 15), so no client interrupt can
 	 * fire while the window and trap levels are being rotated. */
