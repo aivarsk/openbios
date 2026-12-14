@@ -273,7 +273,8 @@ handle_calls(prom_args_t *pb)
 	}
 
 	/* Store catch result */
-	pb->args[pb->nargs] = val;
+	if (pb->nret > 0)
+		pb->args[pb->nargs] = val;
 	
 	j = dstackcnt;
 	for (i = 1; i < pb->nret; i++, j--) {
