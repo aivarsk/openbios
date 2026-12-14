@@ -1154,11 +1154,6 @@ int ebus_config_cb(const pci_config_t *config)
     push_str("reg");
     fword("property");
 
-    PUSH(0);
-    PUSH(0);
-    push_str("button");
-    fword("property");
-
     PUSH(1);
     fword("encode-int");
     push_str("interrupts");
