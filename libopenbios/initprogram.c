@@ -121,6 +121,12 @@ void init_forth_context(void)
 
 void go(void)
 {
+	/* Enter the client with the global forth wordlist active rather than
+	 * the last device node created during firmware initialization (e.g.
+	 * /openprom/client-services), so words defined via CIF interpret()
+	 * land in forth. */
+	feval("0 active-package!");
+
 	/* Switch to the current context */
 	start_elf();
 }
