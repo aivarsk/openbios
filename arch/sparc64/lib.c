@@ -16,6 +16,9 @@
 
 #include "arch/sparc64/ofmem_sparc64.h"
 
+/* Cached at init time: findword() is not safe to call from a TLB miss handler */
+static xt_t catch_xt;
+
 /* Format a string and print it on the screen, just like the libc
  * function printf.
  */
@@ -187,7 +190,7 @@ dtlb_load(void)
 
 /* MMU D-TLB miss handler */
 void
-dtlb_miss_handler(void)
+dtlb_miss_handler(unsigned long *trap_ctx)
 {
 	unsigned long faultva, tte_data = 0;
 
@@ -196,32 +199,37 @@ dtlb_miss_handler(void)
 	faultva >>= 13;
 	faultva <<= 13;
 
+	/* Resolve ofmem/CIF mappings first: OpenBIOS's own text, data, bss and
+	 * malloc heap (including the Forth stacks) live here, and invoking
+	 * va>tte-data for them would recurse on unmapped Forth stack pages. */
+	tte_data = find_tte(faultva);
+
 	/* If a valid va>tte-data routine has been set, invoke that Forth xt instead */
-	if (va2ttedata && *va2ttedata != 0) {
+	if ((!tte_data || tte_data == -1) && va2ttedata && *va2ttedata != 0 && catch_xt) {
+		tte_data = 0;
 
 		/* va>tte-data ( addr cnum -- false | tte-data true ) */
 		PUSH(faultva);
 		PUSH(0);
-		enterforth(*va2ttedata);
+		PUSH_xt(*va2ttedata);
+		enterforth(catch_xt);
 
-		/* Check the result first... */
-		tte_data = POP();
-		if (!tte_data) {
-			bug();
-		} else {
+		if (POP()) {
+			/* va>tte-data threw; drop addr and cnum */
+			dstackcnt -= 2;
+		} else if (POP()) {
 			/* Grab the real data */
 			tte_data = POP();
-		}		
-	} else {
-		/* Search the ofmem linked list for this virtual address */
-		tte_data = find_tte(faultva);
+		}
 	}
 
-	if (tte_data) {
+	if (tte_data && tte_data != -1) {
 		/* Update MMU */
 		dtlb_load2(faultva, tte_data);
 	} else {
 		/* If we got here, there was no translation so fail */
+		printk("DMMU miss: no translation for va=%lx tpc=%lx\n",
+		       faultva, trap_ctx ? trap_ctx[0x530 / 8] : 0);
 		bug();
 	}
 
@@ -243,7 +251,7 @@ itlb_load(void)
 
 /* MMU I-TLB miss handler */
 void
-itlb_miss_handler(void)
+itlb_miss_handler(unsigned long *trap_ctx)
 {
 	unsigned long faultva, tte_data = 0;
 
@@ -252,32 +260,36 @@ itlb_miss_handler(void)
 	faultva >>= 13;
 	faultva <<= 13;
 
+	/* Resolve ofmem/CIF mappings first so OpenBIOS's own text and the
+	 * Forth interpreter's pages never recurse through va>tte-data. */
+	tte_data = find_tte(faultva);
+
 	/* If a valid va>tte-data routine has been set, invoke that Forth xt instead */
-	if (va2ttedata && *va2ttedata != 0) {
+	if ((!tte_data || tte_data == -1) && va2ttedata && *va2ttedata != 0 && catch_xt) {
+		tte_data = 0;
 
 		/* va>tte-data ( addr cnum -- false | tte-data true ) */
 		PUSH(faultva);
 		PUSH(0);
-		enterforth(*va2ttedata);
+		PUSH_xt(*va2ttedata);
+		enterforth(catch_xt);
 
-		/* Check the result first... */
-		tte_data = POP();
-		if (!tte_data) {
-			bug();
-		} else {
+		if (POP()) {
+			/* va>tte-data threw; drop addr and cnum */
+			dstackcnt -= 2;
+		} else if (POP()) {
 			/* Grab the real data */
 			tte_data = POP();
-		}		
-	} else {
-		/* Search the ofmem linked list for this virtual address */
-		tte_data = find_tte(faultva);
+		}
 	}
 
-	if (tte_data) {
+	if (tte_data && tte_data != -1) {
 		/* Update MMU */
 		itlb_load2(faultva, tte_data);
 	} else {
 		/* If we got here, there was no translation so fail */
+		printk("IMMU miss: no translation for va=%lx tpc=%lx\n",
+		       faultva, trap_ctx ? trap_ctx[0x530 / 8] : 0);
 		bug();
 	}
 }
@@ -512,4 +524,5 @@ void ob_mmu_init(const char *cpuname, uint64_t ram_size)
     /* Find address of va2ttedata defer word contents for MMU miss handlers */
     va2ttedata = (ucell *)findword("va>tte-data");
     va2ttedata++;
+    catch_xt = findword("catch");
 }
