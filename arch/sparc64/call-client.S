@@ -1,4 +1,5 @@
 #include "cpustate.h"
+#include "pstate.h"
 
 	.globl	sparc64_of_client_interface, client_tba
 
@@ -78,6 +79,17 @@ sparc64_of_client_interface:
 	SAVE_CPU_STATE(cif)
 	
 	RESET_CPU_WINDOW_STATE(cif)
+
+	/* Run CIF on OpenBIOS's own trap table with interrupts disabled so
+	 * client trap handlers never run on the OpenBIOS context stack.
+	 * IVEC interrupts ignore %pil on SPARC64, so clear PSTATE_IE too. */
+	setx	trap_table, %g6, %g7
+	wrpr	%g7, %tba
+	rdpr	%pstate, %g7
+	andn	%g7, PSTATE_IE, %g7
+	wrpr	%g7, %pstate
+	mov	15, %g7
+	wrpr	%g7, %pil
 	
 	/* Update __context to point to saved area */
 	setx	__context, %g6, %g7
@@ -116,16 +128,24 @@ sparc64_of_client_interface:
 	ldx	[%g5], %g3
 	setx	__context, %g6, %g7
 	stx	%g3, [%g7]
-	
-	RESTORE_CPU_STATE(cif)
+
+	/* Restore caller stack and trap table while interrupts are still
+	 * disabled (PSTATE_IE == 0, pil == 15), so no client interrupt can
+	 * fire while the window and trap levels are being rotated. */
+	setx	client_stack, %g6, %g7
+	ldx	[%g7], %sp
+	ldx	[%g1 + 0x4e0], %g7
+	wrpr	%g7, %tba
+
+	RESTORE_CPU_WINDOW_STATE(cif)
+	RESTORE_CPU_TRAP_STATE(cif)
+
+	/* Back at tl == 0 on the caller's stack and trap table. */
+	RESTORE_CPU_GENERAL_STATE(cif)
 	
 	add	%g1, CONTEXT_STATE_SIZE, %g5
 	setx	_fcstack_ptr, %g6, %g7
 	stx	%g5, [%g7]
-	
-	/* Restore stack */
-	setx	client_stack, %g6, %g7
-	ldx	[%g7], %sp
 	
 	/* Restore %pc */
 	ldx	[%g1 + 0x4d0], %o7
