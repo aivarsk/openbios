@@ -167,7 +167,7 @@ sparc64_asi_loadb(uint8_t asi, unsigned long address)
     __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
     __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
     
-    __asm__ __volatile__("ldub [%1], %0"
+    __asm__ __volatile__("lduba [%1] %%asi, %0"
         : "=r" (ret)
         : "r" (address));
     
@@ -199,7 +199,7 @@ sparc64_asi_loadw(uint8_t asi, unsigned long address)
     __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
     __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
     
-    __asm__ __volatile__("lduw [%1], %0"
+    __asm__ __volatile__("lduwa [%1] %%asi, %0"
         : "=r" (ret)
         : "r" (address));
     
@@ -231,7 +231,7 @@ sparc64_asi_loadl(uint8_t asi, unsigned long address)
     __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
     __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
 
-    __asm__ __volatile__("ld [%1], %0"
+    __asm__ __volatile__("lda [%1] %%asi, %0"
         : "=r" (ret)
         : "r" (address));
     
@@ -263,7 +263,7 @@ sparc64_asi_loadx(uint8_t asi, unsigned long address)
     __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
     __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
     
-    __asm__ __volatile__("ldx [%1], %0"
+    __asm__ __volatile__("ldxa [%1] %%asi, %0"
         : "=r" (ret)
         : "r" (address));
     
