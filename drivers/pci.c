@@ -711,6 +711,12 @@ int eth_config_cb (const pci_config_t *config)
 int sunhme_config_cb(const pci_config_t *config)
 {
 	phandle_t ph = get_cur_dev();
+#if defined(CONFIG_SPARC64)
+	static const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+
+	set_property(ph, "local-mac-address", (char *)mac, 6);
+	set_property(ph, "mac-address", (char *)mac, 6);
+#endif
 	
 	set_int_property(ph, "hm-rev", 0x21);
 	
