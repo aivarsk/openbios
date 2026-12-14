@@ -1860,6 +1860,7 @@ static phandle_t ob_configure_pci_device(const char* parent_path,
     if (pci_dev && pci_dev->config_cb) {
         //activate_device(config.path);
         pci_dev->config_cb(&config);
+        ob_pci_reload_device_path(phandle, &config);
     }
 
     /* if devices haven't supplied open/close words then supply them with simple defaults */
