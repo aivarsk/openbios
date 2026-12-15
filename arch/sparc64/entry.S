@@ -36,7 +36,8 @@
  */
 _entry:
 entry:
-        ! Set up CPU state
+        ! Set up CPU state (QEMU passes RAM size in %g2 on reset)
+        mov     %g2, %l4
         wrpr    %g0, PSTATE_PRIV, %pstate
         wr      %g0, 0, %fprs
         wrpr    %g0, 0x0, %tl
@@ -56,6 +57,15 @@ entry:
 
         ! Disable I/D MMUs and caches
         stxa    %g0, [%g0] ASI_LSU_CONTROL
+
+        ! Read UPA port ID; secondary CPUs must not touch fw_cfg, which is
+        ! shared with the boot CPU.
+        ldxa    [%g0] ASI_UPA_CONFIG, %l3
+        srlx    %l3, 17, %l3
+        and     %l3, 0x1f, %l3
+
+        brnz    %l3, clear_tlbs
+         nop
 
         ! Check signature "QEMU"
         setx    CFG_ADDR, %g2, %g5
@@ -79,6 +89,7 @@ entry:
         bne     bad_conf
          nop
 
+clear_tlbs:
         ! Clear ITLB
         mov     6 << 3, %g1
         stxa    %g0, [%g1] ASI_IMMU
@@ -94,6 +105,9 @@ entry:
 1:      stxa    %g0, [%g1] ASI_DTLB_DATA_ACCESS
         subcc   %g1, 1 << 3, %g1
         bpos    1b
+         nop
+
+        brnz    %l3, have_ram_size
          nop
 
         ! Get memory size from configuration device
@@ -132,7 +146,13 @@ entry:
         sllx    %g3, 56, %g3
         or      %g3, %g4, %g1
         ! %g1 contains end of memory
+        ba      ram_size_ready
+         nop
 
+have_ram_size:
+        mov     %l4, %g1
+
+ram_size_ready:
         setx    _end, %g7, %g3
         set     0x7ffff, %g2
         add     %g3, %g2, %g3
@@ -221,6 +241,9 @@ entry:
          stxa	%g2, [%g0] ASI_LSU_CONTROL
 
 lowmem:
+        brnz    %l3, smp_secondary_park
+         nop
+
         /* Copy the DATA section from ROM. */
         setx	_data - 8, %o7, %o0             ! First address of DATA
         setx	_bss, %o7, %o1                  ! Last address of DATA
@@ -256,6 +279,11 @@ lowmem:
 
         setx    qemu_mem_size, %g7, %g1
         stx     %g3, [%g1]
+
+        setx    sun4u_smp_ready, %g7, %g1
+        mov     1, %g2
+        stx     %g2, [%g1]
+        membar  #StoreStore
 
         setx    _data, %g7, %g1                 ! Store va->pa conversion factor
         sub     %g1, %l0, %g2
@@ -298,4 +326,85 @@ lowmem:
          */
 bad_conf:
         b       bad_conf
+         nop
+
+/*
+ * Secondary CPUs run the common per-CPU locked-TLB setup above, then park
+ * here polling a RAM mailbox with interrupts masked. SUNW,start-cpu on
+ * CPU 0 publishes entry/arg and a snapshot of its locked TLB entries.
+ * Uses only %g and %o0 so no register-window or interrupt trap can fire.
+ */
+smp_secondary_park:
+        setx    trap_table, %g7, %g1
+        wrpr    %g1, %tba
+        wr      %g0, 0x80, %asi
+
+        setx    sun4u_smp_ready, %g7, %g1
+1:      ldx     [%g1], %g2
+        brnz    %g2, 1f
+         nop
+        set     0x4000, %g2
+8:      subcc   %g2, 1, %g2
+        bne     8b
+         nop
+        ba      1b
+         nop
+1:
+        setx    sun4u_smp_mbox, %g7, %g1
+2:      ldx     [%g1 + 16], %g2
+        cmp     %g2, %l3
+        be      2f
+         nop
+        set     0x4000, %g2
+9:      subcc   %g2, 1, %g2
+        bne     9b
+         nop
+        ba      2b
+         nop
+2:
+
+        ldx     [%g1], %g4              ! entry
+        ldx     [%g1 + 8], %o0          ! arg
+        stx     %g0, [%g1 + 16]         ! valid = 0
+        membar  #StoreLoad
+
+        ! Restore locked ITLB entries from CPU 0's snapshot
+        setx    0x8000000000000040, %g1, %g7
+        setx    sun4u_smp_tlb, %g1, %g3
+        setx    sun4u_smp_tlb + 1024, %g1, %l5
+        mov     0, %g2
+        mov     48, %l4
+3:      ldx     [%g3], %g5
+        ldx     [%g3 + 8], %g6
+        andcc   %g6, %g7, %g0
+        be      4f
+         nop
+        stxa    %g5, [%l4] ASI_IMMU
+        stxa    %g6, [%g2] ASI_ITLB_DATA_ACCESS
+4:      add     %g2, 8, %g2
+        add     %g3, 16, %g3
+        cmp     %g3, %l5
+        bne     3b
+         nop
+
+        ! Restore locked DTLB entries from CPU 0's snapshot
+        setx    sun4u_smp_tlb + 2048, %g1, %l5
+        mov     0, %g2
+5:      ldx     [%g3], %g5
+        ldx     [%g3 + 8], %g6
+        andcc   %g6, %g7, %g0
+        be      6f
+         nop
+        stxa    %g5, [%l4] ASI_DMMU
+        stxa    %g6, [%g2] ASI_DTLB_DATA_ACCESS
+6:      add     %g2, 8, %g2
+        add     %g3, 16, %g3
+        cmp     %g3, %l5
+        bne     5b
+         nop
+
+        membar  #Sync
+        wrpr    %g0, 0, %tl
+        wrpr    %g0, (PSTATE_PRIV|PSTATE_PEF), %pstate
+        jmp     %g4
          nop

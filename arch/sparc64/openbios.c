@@ -286,7 +286,70 @@ spacex_read(void)
     PUSH(ret);
 }
 
-static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
+#define SUN4U_MAX_CPUS 4
+
+struct sun4u_smp_mbox {
+    uint64_t entry;
+    uint64_t arg;
+    uint64_t valid;
+};
+
+struct sun4u_tlb_entry {
+    uint64_t tag;
+    uint64_t tte;
+};
+
+struct sun4u_smp_tlb {
+    struct sun4u_tlb_entry itlb[64];
+    struct sun4u_tlb_entry dtlb[64];
+};
+
+volatile uint64_t sun4u_smp_ready;
+struct sun4u_smp_mbox sun4u_smp_mbox;
+struct sun4u_smp_tlb sun4u_smp_tlb;
+
+static void
+sunw_start_cpu(void)
+{
+    phandle_t ph = POP();
+    uint64_t entry = POP();
+    uint64_t arg = POP();
+    uint32_t portid;
+    unsigned long i;
+    int len;
+
+    portid = get_int_property(ph, "upa-portid", &len);
+    if (len <= 0 || portid == 0 || portid >= SUN4U_MAX_CPUS ||
+        !sun4u_smp_ready) {
+        PUSH(-1);
+        return;
+    }
+
+    for (i = 0; i < 64; i++) {
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.itlb[i].tag)
+                             : "r" (i << 3), "i" (ASI_ITLB_TAG_READ));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.itlb[i].tte)
+                             : "r" (i << 3), "i" (ASI_ITLB_DATA_ACCESS));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.dtlb[i].tag)
+                             : "r" (i << 3), "i" (ASI_DTLB_TAG_READ));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.dtlb[i].tte)
+                             : "r" (i << 3), "i" (ASI_DTLB_DATA_ACCESS));
+    }
+
+    sun4u_smp_mbox.entry = entry;
+    sun4u_smp_mbox.arg = arg;
+    __asm__ __volatile__("membar #StoreStore" : : : "memory");
+    sun4u_smp_mbox.valid = portid;
+    __asm__ __volatile__("membar #StoreStore" : : : "memory");
+    PUSH(0);
+}
+
+static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency,
+                             uint32_t cpu_id)
 {
     unsigned long iu_version;
 
@@ -324,14 +387,22 @@ static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
     push_str("sparc-version");
     fword("property");
 
-    PUSH(0);
+    PUSH(cpu_id);
     fword("encode-int");
     push_str("cpuid");
     fword("property");
 
-    PUSH(0);
+    PUSH(cpu_id);
     fword("encode-int");
     push_str("upa-portid");
+    fword("property");
+
+    PUSH(0);
+    fword("encode-int");
+    PUSH(cpu_id);
+    fword("encode-int");
+    fword("encode+");
+    push_str("reg");
     fword("property");
 
     PUSH(clock_frequency);
@@ -395,16 +466,6 @@ static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
     fword("property");
 
     fword("finish-device");
-
-    // Trap table
-    push_str("/openprom/client-services");
-    fword("find-device");
-    bind_func("SUNW,set-trap-table", set_trap_table);
-
-    // Reset
-    bind_func("sparc64-reset-all", sparc64_reset_all);
-    push_str("' sparc64-reset-all to reset-all");
-    fword("eval");
 }
 
 static const struct cpudef sparc_defs[] = {
@@ -596,16 +657,34 @@ void arch_nvram_get(char *data)
 
     nvram_read(NVRAM_OB_START, data, NVRAM_OB_SIZE);
 
+    int i;
+
     temp = fw_cfg_read_i32(FW_CFG_NB_CPUS);
+    if (temp < 1) {
+        temp = 1;
+    }
+    if (temp > SUN4U_MAX_CPUS) {
+        temp = SUN4U_MAX_CPUS;
+    }
 
     printk("CPUs: %x", temp);
 
     clock_frequency = 100000000;
 
     cpu = id_cpu();
-    //cpu->initfn();
-    cpu_generic_init(cpu, clock_frequency);
+    for (i = 0; i < temp; i++) {
+        cpu_generic_init(cpu, clock_frequency, i);
+    }
     printk(" x %s\n", cpu->name);
+
+    push_str("/openprom/client-services");
+    fword("find-device");
+    bind_func("SUNW,set-trap-table", set_trap_table);
+    bind_func("SUNW,start-cpu", sunw_start_cpu);
+
+    bind_func("sparc64-reset-all", sparc64_reset_all);
+    push_str("' sparc64-reset-all to reset-all");
+    fword("eval");
 
     // Add /uuid
     fw_cfg_read(FW_CFG_UUID, (char *)qemu_uuid, 16);
