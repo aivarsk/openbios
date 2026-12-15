@@ -883,34 +883,37 @@ static void remove_range_( phys_addr_t ea, ucell size, range_t **r )
 {
 	range_t **t, *u;
 
-	/* If not an exact match then split the range */
 	for (t = r; *t; t = &(**t).next) {
-		if (ea > (**t).start && ea < (**t).start + (**t).size - 1) {
-			u = (range_t*)malloc(sizeof(range_t));
-			u->start = ea;
-			u->size = size;
-			u->next = (**t).next;
+		range_t *cur = *t;
+		phys_addr_t rstart = cur->start;
+		phys_addr_t rend = cur->start + cur->size;
 
-			OFMEM_TRACE("remove_range_ splitting range with addr=" FMT_plx
-					" size=" FMT_ucellx " -> addr=" FMT_plx " size=" FMT_ucellx ", "
-					"addr=" FMT_plx " size=" FMT_ucellx "\n",
-					(**t).start, (**t).size, (**t).start, (**t).size - size,
-					u->start, u->size);
+		if (ea >= rend || ea + size <= rstart)
+			continue;
 
-			(**t).size = (**t).size - size;
-			(**t).next = u;
-		}
-	}
-
-	for (t = r; *t; t = &(**t).next) {
-		if (ea >= (**t).start && ea + size <= (**t).start + (**t).size) {
+		if (ea <= rstart && ea + size >= rend) {
 			OFMEM_TRACE("remove_range_ freeing range with addr=" FMT_plx
-					" size=" FMT_ucellx "\n", (**t).start, (**t).size);
-			u = *t;
-			*t = (**t).next;
-			free(u);
-			break;
+					" size=" FMT_ucellx "\n", rstart, cur->size);
+			*t = cur->next;
+			free(cur);
+			return;
 		}
+		if (ea <= rstart) {
+			cur->size = rend - (ea + size);
+			cur->start = ea + size;
+			return;
+		}
+		if (ea + size >= rend) {
+			cur->size = ea - rstart;
+			return;
+		}
+		u = (range_t*)malloc(sizeof(range_t));
+		u->start = ea + size;
+		u->size = rend - (ea + size);
+		u->next = cur->next;
+		cur->size = ea - rstart;
+		cur->next = u;
+		return;
 	}
 }
 
