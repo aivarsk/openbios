@@ -621,12 +621,41 @@ ucell ofmem_claim( ucell addr, ucell size, ucell align )
 
 	OFMEM_TRACE("ofmem_claim " FMT_ucellx " " FMT_ucellx " " FMT_ucellx "\n", addr, size, align );
 	virt = phys = 0;
+	addr &= PAGE_MASK;
+	size = (size + offs + PAGE_SIZE - 1) & PAGE_MASK;
 	if( !align ) {
 		if( is_free(addr, size, ofmem->virt_range) &&
 		    is_free(addr, size, ofmem->phys_range) && addr < get_ram_size() ) {
 			ofmem_claim_phys_( addr, size, 0, 0, 0, 0 );
 			ofmem_claim_virt_( addr, size, 0, 0, 0, 0 );
 			virt = phys = addr;
+		} else if( !is_free(addr, size, ofmem->virt_range) &&
+		           addr < get_ram_size() &&
+		           addr + size <= ofmem_arch_get_virt_top() ) {
+			/* A client boot loader may have already claimed/mapped this VA
+			 * via /virtual-memory claim before loading an ELF whose fixed
+			 * claim requires phys == virt (e.g. Solaris 10 sun4u). Reuse a
+			 * containing 4M-aligned VA reservation so /memory available stays
+			 * aligned with the boot loader's kernel segment claims. */
+			range_t *vr;
+
+			for( vr = ofmem->virt_range; vr && vr->start <= addr; vr = vr->next ) {
+				if( addr + size <= vr->start + vr->size )
+					break;
+			}
+			if( !vr ||
+			    (vr->start & (4 * 1024 * 1024 - 1)) ||
+			    (vr->size & (4 * 1024 * 1024 - 1)) ||
+			    vr->start + vr->size > get_ram_size() ||
+			    vr->start + vr->size > ofmem_arch_get_virt_top() ||
+			    !is_free(vr->start, vr->size, ofmem->phys_range) ) {
+				OFMEM_TRACE("**** ofmem_claim failure ***!\n");
+				return -1;
+			}
+			ofmem_unmap( vr->start, vr->size );
+			ofmem_claim_phys_( vr->start, vr->size, 0, 0, 0, 0 );
+			ofmem_map( vr->start, vr->start, vr->size, -1 );
+			return addr + offs;
 		} else {
 			OFMEM_TRACE("**** ofmem_claim failure ***!\n");
 			return -1;
@@ -643,16 +672,6 @@ ucell ofmem_claim( ucell addr, ucell size, ucell align )
 		/* printk("...phys = %08lX, virt = %08lX, size = %08lX\n", phys, virt, size ); */
 	}
 
-	/* align */
-	if( phys & (PAGE_SIZE - 1) ) {
-		size += (phys & (PAGE_SIZE - 1));
-		virt -= (phys & (PAGE_SIZE - 1));
-		phys &= PAGE_MASK;
-	}
-	if( size & (PAGE_SIZE - 1) )
-		size = (size + (PAGE_SIZE - 1)) & PAGE_MASK;
-
-	/* printk("...free memory found... phys: %08lX, virt: %08lX, size %lX\n", phys, virt, size ); */
 	ofmem_map( phys, virt, size, -1 );
 	return virt + offs;
 }
