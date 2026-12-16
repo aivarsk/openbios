@@ -12,6 +12,13 @@
 #include "boot.h"
 #include "openbios.h"
 
+_Static_assert(__builtin_offsetof(struct context, pc) == 0x4d0, "cpustate.h pc offset");
+_Static_assert(__builtin_offsetof(struct context, tba) == 0x4e0, "cpustate.h tba offset");
+_Static_assert(__builtin_offsetof(struct context, _pad) == 0x4e8, "cpustate.h asi offset");
+_Static_assert(__builtin_offsetof(struct context, tregs) == 0x4f0, "cpustate.h tregs offset");
+_Static_assert(__builtin_offsetof(struct context, pil) == 0x570, "cpustate.h pil offset");
+_Static_assert(sizeof(struct context) == 0x580, "cpustate.h CONTEXT_STATE_SIZE");
+
 #define MAIN_STACK_SIZE 16384
 #define IMAGE_STACK_SIZE 4096*4
 
