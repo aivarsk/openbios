@@ -55,6 +55,15 @@ sparc64_of_client_interface:
 	add	%g1, -CONTEXT_STATE_SIZE, %g1
 	stx	%g1, [%g7]
 	
+	/* Mask interrupts before rotating trap levels, keeping the caller's
+	 * %pstate and %pil in %g2/%g3 (already saved on the caller's stack). */
+	rdpr	%pstate, %g2
+	rdpr	%pil, %g3
+	andn	%g2, PSTATE_IE, %g7
+	wrpr	%g7, %pstate
+	mov	15, %g7
+	wrpr	%g7, %pil
+
 	/* Save globals */
 	ldx	[%sp + 2047 - 248 + 192], %g7
 	stx	%g7, [%g1 + 0x30]
@@ -78,18 +87,16 @@ sparc64_of_client_interface:
 	
 	SAVE_CPU_STATE(cif)
 	
+	/* Record the caller's unmasked %pstate and %pil */
+	stx	%g2, [%g1 + 0xb0]
+	stx	%g3, [%g1 + 0x570]
+
 	RESET_CPU_WINDOW_STATE(cif)
 
 	/* Run CIF on OpenBIOS's own trap table with interrupts disabled so
-	 * client trap handlers never run on the OpenBIOS context stack.
-	 * IVEC interrupts ignore %pil on SPARC64, so clear PSTATE_IE too. */
+	 * client trap handlers never run on the OpenBIOS context stack. */
 	setx	trap_table, %g6, %g7
 	wrpr	%g7, %tba
-	rdpr	%pstate, %g7
-	andn	%g7, PSTATE_IE, %g7
-	wrpr	%g7, %pstate
-	mov	15, %g7
-	wrpr	%g7, %pil
 	
 	/* Update __context to point to saved area */
 	setx	__context, %g6, %g7
@@ -139,10 +146,19 @@ sparc64_of_client_interface:
 
 	RESTORE_CPU_WINDOW_STATE(cif)
 	RESTORE_CPU_TRAP_STATE(cif)
-
-	/* Back at tl == 0 on the caller's stack and trap table. */
-	RESTORE_CPU_GENERAL_STATE(cif)
 	
+	/* Back at tl == 0 on the caller's stack and trap table, with
+	 * PSTATE_IE == 0 and pil == 15. Restore %pil before %pstate so
+	 * no client interrupt can fire while %g7 is still OpenBIOS's. */
+	ldx	[%g1 + 0xb8], %g7
+	wr	%g7, 0, %y
+	ldx	[%g1 + 0xc0], %g7
+	wr	%g7, 0, %fprs
+	ldx	[%g1 + 0x4e8], %g7
+	wr	%g7, 0, %asi
+	ldx	[%g1 + 0x570], %g7
+	wrpr	%g7, %pil
+
 	add	%g1, CONTEXT_STATE_SIZE, %g5
 	setx	_fcstack_ptr, %g6, %g7
 	stx	%g5, [%g7]
@@ -150,6 +166,13 @@ sparc64_of_client_interface:
 	/* Restore %pc */
 	ldx	[%g1 + 0x4d0], %o7
 	
+	/* Stage %pstate and %g1 in the unused stack bias area so %g7
+	 * (the client's curthread) is restored before PSTATE_IE is set. */
+	ldx	[%g1 + 0xb0], %g7
+	stx	%g7, [%sp + 2047 - 8]
+	ldx	[%g1 + 0x30], %g7
+	stx	%g7, [%sp + 2047 - 16]
+
 	/* Restore globals */
 	ldx	[%g1 + 0x38], %g2
 	ldx	[%g1 + 0x40], %g3
@@ -158,5 +181,8 @@ sparc64_of_client_interface:
 	ldx	[%g1 + 0x58], %g6
 	ldx	[%g1 + 0x60], %g7
 	
+	ldx	[%sp + 2047 - 8], %g1
+	wrpr	%g1, %pstate
+
 	jmp	%o7
-	 ldx	[%g1 + 0x30], %g1
+	 ldx	[%sp + 2047 - 16], %g1
