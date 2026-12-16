@@ -35,7 +35,7 @@ static inline size_t align_size(size_t x, size_t a)
 
 static inline phys_addr_t align_ptr(uintptr_t x, size_t a)
 {
-    return (x + a - 1) & ~(a - 1);
+    return (x + a - 1) & ~(uintptr_t)(a - 1);
 }
 
 static ucell get_ram_size( void )
