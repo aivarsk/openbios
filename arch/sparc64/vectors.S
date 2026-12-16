@@ -384,19 +384,9 @@ reload_DMMU_tlb:
 	add	%g1, %g7, %g7
 	mov	%g7, %sp
 
-	/* Enable interrupts for window spill/fill traps */
-	rdpr	%pstate, %g7
-	or	%g7, PSTATE_IE, %g7
-	wrpr	%g7, %pstate	
-
 	call	dtlb_miss_handler
 	 mov	%g1, %o0
 
-	/* Disable interrupts */
-	rdpr	%pstate, %g7
-	andn	%g7, PSTATE_IE, %g7
-	wrpr	%g7, %pstate
-	
 	/* Restore CPU state from stack */
 	setx	_fcstack_ptr, %g6, %g7
 	ldx	[%g7], %g1
@@ -470,19 +460,9 @@ reload_IMMU_tlb:
 	add	%g1, %g7, %g7
 	mov	%g7, %sp
 
-	/* Enable interrupts for window spill/fill traps */
-	rdpr	%pstate, %g7
-	or	%g7, PSTATE_IE, %g7
-	wrpr	%g7, %pstate	
-
 	call	itlb_miss_handler
 	 mov	%g1, %o0
 
-	/* Disable interrupts */
-	rdpr	%pstate, %g7
-	andn	%g7, PSTATE_IE, %g7
-	wrpr	%g7, %pstate
-	
 	/* Restore CPU state from stack */
 	setx	_fcstack_ptr, %g6, %g7
 	ldx	[%g7], %g1
