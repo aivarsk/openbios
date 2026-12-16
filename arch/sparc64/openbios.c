@@ -81,6 +81,8 @@ static const struct hwdef hwdefs[] = {
 struct cpudef {
     unsigned long iu_version;
     const char *name;
+    const char *platform_name;
+    const char *platform_model;
     unsigned long ecache_associativity;
     unsigned long ecache_line_size;
     unsigned long ecache_size;
@@ -486,6 +488,16 @@ static const struct cpudef sparc_defs[] = {
         .name = "FJSV,GPUZC",
     },
     {
+        .iu_version = (0x04ULL << 48) | (0x06ULL << 32),
+        .name = "FJSV,SPARC64-VI",
+        .platform_name = "SUNW,SPARC-Enterprise",
+        .platform_model = "FF1",
+        .ecache_associativity = 4, .ecache_line_size = 0x80, .ecache_size = 0x100000,
+        .dcache_associativity = 2, .dcache_line_size = 0x40, .dcache_size = 0x8000,
+        .icache_associativity = 2, .icache_line_size = 0x40, .icache_size = 0x8000,
+        .num_dtlb_entries = 0x40, .num_itlb_entries = 0x40,
+    },
+    {
         .iu_version = (0x17ULL << 48) | (0x10ULL << 32),
         .name = "SUNW,UltraSPARC",
 	.ecache_associativity = 1, .ecache_line_size = 0x40, .ecache_size = 0x100000,
@@ -587,6 +599,37 @@ static void nvram_write(uint16_t offset, const char *buf, unsigned int nbytes)
     }
 }
 
+static int from_bcd(uint8_t v)
+{
+    return ((v >> 4) * 10) + (v & 0xf);
+}
+
+static void fjsv_get_tod(void)
+{
+    static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    uint8_t sec = from_bcd(inb(NVRAM_BASE + 0x1ff9) & 0x7f);
+    uint8_t min = from_bcd(inb(NVRAM_BASE + 0x1ffa) & 0x7f);
+    uint8_t hour = from_bcd(inb(NVRAM_BASE + 0x1ffb) & 0x3f);
+    uint8_t mday = from_bcd(inb(NVRAM_BASE + 0x1ffd) & 0x3f);
+    uint8_t mon = from_bcd(inb(NVRAM_BASE + 0x1ffe) & 0x1f);
+    int year = 1968 + from_bcd(inb(NVRAM_BASE + 0x1fff));
+    uint64_t days = 0, stick;
+    int y, m;
+
+    for (y = 1970; y < year; y++)
+        days += 365 + ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 1 : 0);
+    for (m = 1; m < mon && m <= 12; m++) {
+        days += mdays[m - 1];
+        if (m == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)))
+            days++;
+    }
+    if (mday >= 1)
+        days += mday - 1;
+    asm("rd %%stick, %0" : "=r"(stick));
+    PUSH(days * 86400ULL + hour * 3600ULL + min * 60ULL + sec);
+    PUSH(stick);
+}
+
 static uint8_t qemu_uuid[16];
 
 void arch_nvram_get(char *data)
@@ -672,6 +715,40 @@ void arch_nvram_get(char *data)
     clock_frequency = 100000000;
 
     cpu = id_cpu();
+    if (cpu->platform_name) {
+        push_str("/");
+        fword("find-device");
+        push_str(cpu->platform_name);
+        fword("device-name");
+        push_str(cpu->platform_model);
+        fword("encode-string");
+        push_str("model");
+        fword("property");
+        push_str(cpu->platform_name);
+        fword("encode-string");
+        push_str("sun4u");
+        fword("encode-string");
+        fword("encode+");
+        push_str("compatible");
+        fword("property");
+        PUSH(100 * 1000000);
+        fword("encode-int");
+        push_str("stick-frequency");
+        fword("property");
+
+        fword("new-device");
+        push_str("pseudo-mc");
+        fword("device-name");
+        PUSH(0);
+        fword("encode-int");
+        push_str("board#");
+        fword("property");
+        PUSH(0);
+        fword("encode-int");
+        push_str("physical-board#");
+        fword("property");
+        fword("finish-device");
+    }
     for (i = 0; i < temp; i++) {
         cpu_generic_init(cpu, clock_frequency, i);
     }
@@ -681,6 +758,8 @@ void arch_nvram_get(char *data)
     fword("find-device");
     bind_func("SUNW,set-trap-table", set_trap_table);
     bind_func("SUNW,start-cpu", sunw_start_cpu);
+    if (cpu->platform_name)
+        bind_func("FJSV,get-tod", fjsv_get_tod);
 
     bind_func("sparc64-reset-all", sparc64_reset_all);
     push_str("' sparc64-reset-all to reset-all");
@@ -721,6 +800,17 @@ void arch_nvram_get(char *data)
     ram_size = fw_cfg_read_i64(FW_CFG_RAM_SIZE);
 
     ob_mmu_init(cpu->name, ram_size);
+    if (cpu->platform_name) {
+        ucell ve[2] = { 0, OFMEM_VIRT_TOP };
+
+        push_str("/virtual-memory");
+        fword("find-device");
+        PUSH((long)ve);
+        PUSH(sizeof(ve));
+        fword("encode-bytes");
+        push_str("existing");
+        fword("property");
+    }
 
     /* Setup nvram variables */
     push_str("/options");
