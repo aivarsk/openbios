@@ -149,6 +149,18 @@ unsigned int start_elf(void)
 {
     volatile struct context *ctx = __context;
 
+    /*
+     * Quiesce the OpenBIOS tick timer before handing off to the client so a
+     * pending PIL 14 interrupt cannot fire before the client initializes its
+     * own timer interrupt vectors.
+     */
+    asm volatile(
+        "setx 0x8000000000000000, %%g7, %%g1\n\t"
+        "wr %%g1, 0, %%tick_cmpr\n\t"
+        "mov 1, %%g1\n\t"
+        "wr %%g1, 0, %%clear_softint"
+        : : : "g1", "g7", "memory");
+
     ctx = switch_to((struct context *)ctx);
 
     return 0;
