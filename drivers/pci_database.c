@@ -393,6 +393,12 @@ static const pci_dev_t hbrg_devices[] = {
         sabre_config_cb, NULL,
     },
     {
+        0x10cf, 0x1390, NULL,
+        "pci", "SUNW,pcicmu", "pci10cf,1390\0pciclass,060000\0",
+        3, 2, 1,
+        pcicmu_config_cb, NULL,
+    },
+    {
         0xFFFF, 0xFFFF,
         NULL, NULL, NULL, NULL,
         -1, -1, -1,

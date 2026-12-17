@@ -661,6 +661,100 @@ int sabre_config_cb(const pci_config_t *config)
     return sabre_configure(get_cur_dev());
 }
 
+static int pcicmu_configure(phandle_t dev)
+{
+        uint32_t props[28];
+
+        /* PBM, PCI config, CMU/IB interrupt and U2U registers */
+        props[0] = 0x1fe;
+        props[1] = 0x0;
+        props[2] = 0x0;
+        props[3] = 0x10000;
+        props[4] = 0x1fe;
+        props[5] = 0x1000000;
+        props[6] = 0x0;
+        props[7] = 0x1000000;
+        props[8] = 0x1fe;
+        props[9] = 0x3000000;
+        props[10] = 0x0;
+        props[11] = 0x2000;
+        props[12] = 0x1fe;
+        props[13] = 0x3002000;
+        props[14] = 0x0;
+        props[15] = 0x1000;
+        set_property(dev, "reg", (char *)props, 16 * sizeof(props[0]));
+
+        props[0] = 0xc0000000;
+        props[1] = 0x20000000;
+        set_property(dev, "virtual-dma", (char *)props, 2 * sizeof(props[0]));
+        props[0] = 1;
+        set_property(dev, "#virtual-dma-size-cells", (char *)props,
+                     sizeof(props[0]));
+        set_property(dev, "#virtual-dma-addr-cells", (char *)props,
+                     sizeof(props[0]));
+
+        set_bool_property(dev, "no-streaming-cache");
+
+        props[0] = 0;
+        set_property(dev, "portid", (char *)props, sizeof(props[0]));
+        set_property(dev, "board#", (char *)props, sizeof(props[0]));
+        props[0] = 1;
+        set_property(dev, "#upa-interrupt-proxies", (char *)props,
+                     sizeof(props[0]));
+
+        props[0] = 0;
+        props[1] = 2;
+        set_property(dev, "bus-range", (char *)props, 2 * sizeof(props[0]));
+
+        /* 7 cells per entry: child hi/mid/lo, parent hi/lo, size hi/lo */
+        props[0] = 0;
+        props[1] = 0;
+        props[2] = 0;
+        props[3] = 0x1fe;
+        props[4] = 0x1000000;
+        props[5] = 0;
+        props[6] = 0x1000000;
+
+        props[7] = 0x01000000;
+        props[8] = 0;
+        props[9] = 0;
+        props[10] = 0x1fe;
+        props[11] = 0x2000000;
+        props[12] = 0;
+        props[13] = 0x1000000;
+
+        props[14] = 0x02000000;
+        props[15] = 0;
+        props[16] = 0;
+        props[17] = 0x1ff;
+        props[18] = 0;
+        props[19] = 0;
+        props[20] = 0xf0000000;
+
+        props[21] = 0x03000000;
+        props[22] = 0;
+        props[23] = 0;
+        props[24] = 0x1ff;
+        props[25] = 0;
+        props[26] = 0;
+        props[27] = 0xf0000000;
+        set_property(dev, "ranges", (char *)props, 28 * sizeof(props[0]));
+
+        props[0] = 0x30;
+        props[1] = 0x31;
+        set_property(dev, "interrupts", (char *)props, 2 * sizeof(props[0]));
+        props[0] = 14;
+        props[1] = 14;
+        set_property(dev, "interrupt-priorities", (char *)props,
+                     2 * sizeof(props[0]));
+        return 0;
+}
+
+int pcicmu_config_cb(const pci_config_t *config)
+{
+    return pcicmu_configure(get_cur_dev());
+}
+
 int bridge_config_cb(const pci_config_t *config)
 {
 	phandle_t aliases;
@@ -1699,7 +1793,8 @@ static void ob_configure_pci_bridge(pci_addr addr,
     int vid = pci_config_read16(addr, PCI_VENDOR_ID);
     int did = pci_config_read16(addr, PCI_DEVICE_ID);
 
-    if (vid == PCI_VENDOR_ID_SUN && did == PCI_DEVICE_ID_SUN_SABRE) {
+    if ((vid == PCI_VENDOR_ID_SUN && did == PCI_DEVICE_ID_SUN_SABRE) ||
+        (vid == 0x10cf && did == 0x1390)) {
         ob_scan_sabre_pci_bus(bus_num, mem_base, io_base,
                         config->path, config->secondary_bus);       
     } else {
