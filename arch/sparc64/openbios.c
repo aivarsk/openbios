@@ -81,6 +81,8 @@ static const struct hwdef hwdefs[] = {
 struct cpudef {
     unsigned long iu_version;
     const char *name;
+    const char *platform_name;
+    const char *platform_model;
     unsigned long ecache_associativity;
     unsigned long ecache_line_size;
     unsigned long ecache_size;
@@ -164,14 +166,14 @@ sparc64_asi_loadb(uint8_t asi, unsigned long address)
     uint8_t asi_save;
     uint8_t ret = 0;
     
-    __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
-    
-    __asm__ __volatile__("ldub [%1], %0"
-        : "=r" (ret)
-        : "r" (address));
-    
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi_save));
+    __asm__ __volatile__(
+        "rd %%asi, %0\n\t"
+        "wr %2, 0, %%asi\n\t"
+        "lduba [%3] %%asi, %1\n\t"
+        "wr %0, 0, %%asi"
+        : "=&r" (asi_save), "=r" (ret)
+        : "r" (asi), "r" (address)
+        : "memory");
     
     return ret;
 }
@@ -196,14 +198,14 @@ sparc64_asi_loadw(uint8_t asi, unsigned long address)
     uint8_t asi_save;
     uint16_t ret;
     
-    __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
-    
-    __asm__ __volatile__("lduw [%1], %0"
-        : "=r" (ret)
-        : "r" (address));
-    
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi_save));
+    __asm__ __volatile__(
+        "rd %%asi, %0\n\t"
+        "wr %2, 0, %%asi\n\t"
+        "lduwa [%3] %%asi, %1\n\t"
+        "wr %0, 0, %%asi"
+        : "=&r" (asi_save), "=r" (ret)
+        : "r" (asi), "r" (address)
+        : "memory");
     
     return ret;
 }
@@ -228,14 +230,14 @@ sparc64_asi_loadl(uint8_t asi, unsigned long address)
     uint8_t asi_save;
     uint32_t ret;
     
-    __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
-
-    __asm__ __volatile__("ld [%1], %0"
-        : "=r" (ret)
-        : "r" (address));
-    
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi_save));
+    __asm__ __volatile__(
+        "rd %%asi, %0\n\t"
+        "wr %2, 0, %%asi\n\t"
+        "lda [%3] %%asi, %1\n\t"
+        "wr %0, 0, %%asi"
+        : "=&r" (asi_save), "=r" (ret)
+        : "r" (asi), "r" (address)
+        : "memory");
     
     return ret;
 }
@@ -260,14 +262,14 @@ sparc64_asi_loadx(uint8_t asi, unsigned long address)
     uint8_t asi_save;
     uint64_t ret = 0;
     
-    __asm__ __volatile__("rd %%asi, %0" : "=r" (asi_save));
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi));
-    
-    __asm__ __volatile__("ldx [%1], %0"
-        : "=r" (ret)
-        : "r" (address));
-    
-    __asm__ __volatile__("wr %0, 0, %%asi" : : "r" (asi_save));
+    __asm__ __volatile__(
+        "rd %%asi, %0\n\t"
+        "wr %2, 0, %%asi\n\t"
+        "ldxa [%3] %%asi, %1\n\t"
+        "wr %0, 0, %%asi"
+        : "=&r" (asi_save), "=r" (ret)
+        : "r" (asi), "r" (address)
+        : "memory");
     
     return ret;
 }
@@ -286,7 +288,70 @@ spacex_read(void)
     PUSH(ret);
 }
 
-static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
+#define SUN4U_MAX_CPUS 4
+
+struct sun4u_smp_mbox {
+    uint64_t entry;
+    uint64_t arg;
+    uint64_t valid;
+};
+
+struct sun4u_tlb_entry {
+    uint64_t tag;
+    uint64_t tte;
+};
+
+struct sun4u_smp_tlb {
+    struct sun4u_tlb_entry itlb[64];
+    struct sun4u_tlb_entry dtlb[64];
+};
+
+volatile uint64_t sun4u_smp_ready;
+struct sun4u_smp_mbox sun4u_smp_mbox;
+struct sun4u_smp_tlb sun4u_smp_tlb;
+
+static void
+sunw_start_cpu(void)
+{
+    phandle_t ph = POP();
+    uint64_t entry = POP();
+    uint64_t arg = POP();
+    uint32_t portid;
+    unsigned long i;
+    int len;
+
+    portid = get_int_property(ph, "upa-portid", &len);
+    if (len <= 0 || portid == 0 || portid >= SUN4U_MAX_CPUS ||
+        !sun4u_smp_ready) {
+        PUSH(-1);
+        return;
+    }
+
+    for (i = 0; i < 64; i++) {
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.itlb[i].tag)
+                             : "r" (i << 3), "i" (ASI_ITLB_TAG_READ));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.itlb[i].tte)
+                             : "r" (i << 3), "i" (ASI_ITLB_DATA_ACCESS));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.dtlb[i].tag)
+                             : "r" (i << 3), "i" (ASI_DTLB_TAG_READ));
+        __asm__ __volatile__("ldxa [%1] %2, %0"
+                             : "=r" (sun4u_smp_tlb.dtlb[i].tte)
+                             : "r" (i << 3), "i" (ASI_DTLB_DATA_ACCESS));
+    }
+
+    sun4u_smp_mbox.entry = entry;
+    sun4u_smp_mbox.arg = arg;
+    __asm__ __volatile__("membar #StoreStore" : : : "memory");
+    sun4u_smp_mbox.valid = portid;
+    __asm__ __volatile__("membar #StoreStore" : : : "memory");
+    PUSH(0);
+}
+
+static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency,
+                             uint32_t cpu_id)
 {
     unsigned long iu_version;
 
@@ -324,14 +389,22 @@ static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
     push_str("sparc-version");
     fword("property");
 
-    PUSH(0);
+    PUSH(cpu_id);
     fword("encode-int");
     push_str("cpuid");
     fword("property");
 
-    PUSH(0);
+    PUSH(cpu_id);
     fword("encode-int");
     push_str("upa-portid");
+    fword("property");
+
+    PUSH(0);
+    fword("encode-int");
+    PUSH(cpu_id);
+    fword("encode-int");
+    fword("encode+");
+    push_str("reg");
     fword("property");
 
     PUSH(clock_frequency);
@@ -395,16 +468,6 @@ static void cpu_generic_init(const struct cpudef *cpu, uint32_t clock_frequency)
     fword("property");
 
     fword("finish-device");
-
-    // Trap table
-    push_str("/openprom/client-services");
-    fword("find-device");
-    bind_func("SUNW,set-trap-table", set_trap_table);
-
-    // Reset
-    bind_func("sparc64-reset-all", sparc64_reset_all);
-    push_str("' sparc64-reset-all to reset-all");
-    fword("eval");
 }
 
 static const struct cpudef sparc_defs[] = {
@@ -423,6 +486,16 @@ static const struct cpudef sparc_defs[] = {
     {
         .iu_version = (0x04ULL << 48) | (0x05ULL << 32),
         .name = "FJSV,GPUZC",
+    },
+    {
+        .iu_version = (0x04ULL << 48) | (0x06ULL << 32),
+        .name = "FJSV,SPARC64-VI",
+        .platform_name = "SUNW,SPARC-Enterprise",
+        .platform_model = "FF1",
+        .ecache_associativity = 4, .ecache_line_size = 0x80, .ecache_size = 0x100000,
+        .dcache_associativity = 2, .dcache_line_size = 0x40, .dcache_size = 0x8000,
+        .icache_associativity = 2, .icache_line_size = 0x40, .icache_size = 0x8000,
+        .num_dtlb_entries = 0x40, .num_itlb_entries = 0x40,
     },
     {
         .iu_version = (0x17ULL << 48) | (0x10ULL << 32),
@@ -526,6 +599,37 @@ static void nvram_write(uint16_t offset, const char *buf, unsigned int nbytes)
     }
 }
 
+static int from_bcd(uint8_t v)
+{
+    return ((v >> 4) * 10) + (v & 0xf);
+}
+
+static void fjsv_get_tod(void)
+{
+    static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    uint8_t sec = from_bcd(inb(NVRAM_BASE + 0x1ff9) & 0x7f);
+    uint8_t min = from_bcd(inb(NVRAM_BASE + 0x1ffa) & 0x7f);
+    uint8_t hour = from_bcd(inb(NVRAM_BASE + 0x1ffb) & 0x3f);
+    uint8_t mday = from_bcd(inb(NVRAM_BASE + 0x1ffd) & 0x3f);
+    uint8_t mon = from_bcd(inb(NVRAM_BASE + 0x1ffe) & 0x1f);
+    int year = 1968 + from_bcd(inb(NVRAM_BASE + 0x1fff));
+    uint64_t days = 0, stick;
+    int y, m;
+
+    for (y = 1970; y < year; y++)
+        days += 365 + ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 1 : 0);
+    for (m = 1; m < mon && m <= 12; m++) {
+        days += mdays[m - 1];
+        if (m == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)))
+            days++;
+    }
+    if (mday >= 1)
+        days += mday - 1;
+    asm("rd %%stick, %0" : "=r"(stick));
+    PUSH(days * 86400ULL + hour * 3600ULL + min * 60ULL + sec);
+    PUSH(stick);
+}
+
 static uint8_t qemu_uuid[16];
 
 void arch_nvram_get(char *data)
@@ -596,16 +700,70 @@ void arch_nvram_get(char *data)
 
     nvram_read(NVRAM_OB_START, data, NVRAM_OB_SIZE);
 
+    int i;
+
     temp = fw_cfg_read_i32(FW_CFG_NB_CPUS);
+    if (temp < 1) {
+        temp = 1;
+    }
+    if (temp > SUN4U_MAX_CPUS) {
+        temp = SUN4U_MAX_CPUS;
+    }
 
     printk("CPUs: %x", temp);
 
     clock_frequency = 100000000;
 
     cpu = id_cpu();
-    //cpu->initfn();
-    cpu_generic_init(cpu, clock_frequency);
+    if (cpu->platform_name) {
+        push_str("/");
+        fword("find-device");
+        push_str(cpu->platform_name);
+        fword("device-name");
+        push_str(cpu->platform_model);
+        fword("encode-string");
+        push_str("model");
+        fword("property");
+        push_str(cpu->platform_name);
+        fword("encode-string");
+        push_str("sun4u");
+        fword("encode-string");
+        fword("encode+");
+        push_str("compatible");
+        fword("property");
+        PUSH(100 * 1000000);
+        fword("encode-int");
+        push_str("stick-frequency");
+        fword("property");
+
+        fword("new-device");
+        push_str("pseudo-mc");
+        fword("device-name");
+        PUSH(0);
+        fword("encode-int");
+        push_str("board#");
+        fword("property");
+        PUSH(0);
+        fword("encode-int");
+        push_str("physical-board#");
+        fword("property");
+        fword("finish-device");
+    }
+    for (i = 0; i < temp; i++) {
+        cpu_generic_init(cpu, clock_frequency, i);
+    }
     printk(" x %s\n", cpu->name);
+
+    push_str("/openprom/client-services");
+    fword("find-device");
+    bind_func("SUNW,set-trap-table", set_trap_table);
+    bind_func("SUNW,start-cpu", sunw_start_cpu);
+    if (cpu->platform_name)
+        bind_func("FJSV,get-tod", fjsv_get_tod);
+
+    bind_func("sparc64-reset-all", sparc64_reset_all);
+    push_str("' sparc64-reset-all to reset-all");
+    fword("eval");
 
     // Add /uuid
     fw_cfg_read(FW_CFG_UUID, (char *)qemu_uuid, 16);
@@ -642,6 +800,17 @@ void arch_nvram_get(char *data)
     ram_size = fw_cfg_read_i64(FW_CFG_RAM_SIZE);
 
     ob_mmu_init(cpu->name, ram_size);
+    if (cpu->platform_name) {
+        ucell ve[2] = { 0, OFMEM_VIRT_TOP };
+
+        push_str("/virtual-memory");
+        fword("find-device");
+        PUSH((long)ve);
+        PUSH(sizeof(ve));
+        fword("encode-bytes");
+        push_str("existing");
+        fword("property");
+    }
 
     /* Setup nvram variables */
     push_str("/options");
@@ -808,6 +977,34 @@ dma_sync(void)
 extern volatile uint64_t *obp_ticks_pointer;
 
 static void
+sabre_encode_unit(void)
+{
+    ucell id = POP();
+    ucell lun = POP();
+    static char buf[24];
+
+    if (id == 0x1fe)
+        id = 0x1f;
+    snprintf(buf, sizeof(buf), "%x,%x", (unsigned int)id, (unsigned int)lun);
+    push_str(buf);
+}
+
+static void
+sabre_decode_unit(void)
+{
+    char *arg = pop_fstr_copy();
+    char *comma = strchr(arg, ',');
+    unsigned int id = strtoll(arg, NULL, 16);
+    unsigned int lun = comma ? strtoll(comma + 1, NULL, 16) : 0;
+
+    free(arg);
+    if (id == 0x1f)
+        id = 0x1fe;
+    PUSH(lun);
+    PUSH(id);
+}
+
+static void
 arch_init( void )
 {
 	openbios_init();
@@ -817,6 +1014,11 @@ arch_init( void )
     feval("['] sparc64-dma-alloc to (dma-alloc)");
     bind_func("sparc64-dma-sync", dma_sync);
     feval("['] sparc64-dma-sync to (dma-sync)");
+
+    bind_func("sabre-encode-unit", sabre_encode_unit);
+    bind_func("sabre-decode-unit", sabre_decode_unit);
+    feval("['] sabre-encode-unit to (upa-encode-unit)");
+    feval("['] sabre-decode-unit to (upa-decode-unit)");
 
 #ifdef CONFIG_DRIVER_PCI
         push_str("/");

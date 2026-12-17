@@ -269,11 +269,14 @@ handle_calls(prom_args_t *pb)
 	if (val) {
 		printk("%s %s failed with error " FMT_ucellx "\n", get_service(pb), arg2pointer(pb->args[0]), val);
 		dstackcnt = dstacksave;
+		if (pb->nret > 0)
+			pb->args[pb->nargs] = val;
 		return 0;
 	}
 
 	/* Store catch result */
-	pb->args[pb->nargs] = val;
+	if (pb->nret > 0)
+		pb->args[pb->nargs] = val;
 	
 	j = dstackcnt;
 	for (i = 1; i < pb->nret; i++, j--) {

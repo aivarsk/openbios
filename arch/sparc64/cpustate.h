@@ -12,7 +12,7 @@
 #include "autoconf.h"
 
 /* State size for context (see below) */
-#define CONTEXT_STATE_SIZE 0x570
+#define CONTEXT_STATE_SIZE 0x578
 
 /* Stack size for context (allocated inline of the context stack) */
 #define CONTEXT_STACK_SIZE 0x2000
@@ -52,7 +52,11 @@
 	rd	%fprs, %g7; \
 	stx	%g7, [%g1 + 0xc0]; \
 	rdpr    %tl, %g7; \
-	stx     %g7, [%g1 + 0xc8];
+	stx     %g7, [%g1 + 0xc8]; \
+	rd	%asi, %g7; \
+	stx	%g7, [%g1 + 0x4e8]; \
+	rdpr	%pil, %g7; \
+	stx	%g7, [%g1 + 0x570];
 
 
 #define SAVE_CPU_WINDOW_STATE(type) \
@@ -177,7 +181,11 @@ save_trap_state_##type: \
 	ldx	[%g1 + 0xb8], %g7; \
 	wr	%g7, 0, %y; \
 	ldx	[%g1 + 0xc0], %g7; \
-	wr	%g7, 0, %fprs;
+	wr	%g7, 0, %fprs; \
+	ldx	[%g1 + 0x4e8], %g7; \
+	wr	%g7, 0, %asi; \
+	ldx	[%g1 + 0x570], %g7; \
+	wrpr	%g7, %pil;
 	
 	
 #define RESTORE_CPU_WINDOW_STATE(type) \

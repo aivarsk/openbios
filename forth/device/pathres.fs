@@ -74,6 +74,9 @@ struct ( search information )
   /n field >si.unit_phys_len
   /n field >si.save-ihandle
   /n field >si.save-phandle
+  /n field >si.save-current
+  /n field >si.save-order
+  16 cells field >si.save-context
   /n field >si.top-ihandle
   /n field >si.top-opened        \ set after successful open
   /n field >si.child            \ node to match
@@ -336,6 +339,16 @@ constant sinfo.size
   dup >si.save-ihandle @ to my-self
   dup >si.save-phandle @ active-package!
 
+  \ restore the caller's vocabulary state (active-package! changes both)
+  vocabularies? if
+    dup >si.save-current @ set-current
+    dup >si.save-order @ >r
+    r@ 0 ?do
+      dup >si.save-context i cells + @ i cells context + !
+    loop
+    r> #order !
+  then
+
   \ free any allocated memory
   dup >si.free_me 2@ free-mem
   sinfo.size free-mem
@@ -443,6 +456,17 @@ constant sinfo.size
   my-self r@ >si.save-ihandle !
   active-package r@ >si.save-phandle !
   
+  \ save compilation wordlist and search order
+  vocabularies? if
+    r> dup >r
+    get-current over >si.save-current !
+    #order @ over >si.save-order !
+    #order @ 0 ?do
+      i cells context + @ over >si.save-context i cells + !
+    loop
+    drop
+  then
+
   \ save context (if we take an exception)
   dup
 

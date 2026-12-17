@@ -52,6 +52,7 @@
 
 DECLARE_UNNAMED_NODE( ob_pci_bus_node, INSTALL_OPEN, 2*sizeof(int) );
 DECLARE_UNNAMED_NODE( ob_pci_bridge_node, INSTALL_OPEN, 2*sizeof(int) );
+DECLARE_UNNAMED_NODE( ob_ebus_node, INSTALL_OPEN, 2*sizeof(int) );
 DECLARE_UNNAMED_NODE( ob_pci_simple_node, 0, 2*sizeof(int) );
 
 const pci_arch_t *arch;
@@ -494,6 +495,48 @@ NODE_METHODS(ob_pci_simple_node) = {
 	{ "close",		ob_pci_close		},
 };
 
+/* ( str len -- offset space ) */
+static void
+ob_ebus_decode_unit(int *idx)
+{
+	const char *arg = pop_fstr_copy();
+	char *ptr;
+	ucell space, offset;
+
+	space = strtol(arg, &ptr, 16);
+	offset = (*ptr == ',') ? strtol(ptr + 1, NULL, 16) : 0;
+	free((char *)arg);
+
+	PUSH(offset);
+	PUSH(space);
+}
+
+/* ( offset space -- str len ) */
+static void
+ob_ebus_encode_unit(int *idx)
+{
+	char buf[20];
+	ucell space = POP();
+	ucell offset = POP();
+
+	snprintf(buf, sizeof(buf), "%x,%x", (unsigned int)space,
+		 (unsigned int)offset);
+	push_str(buf);
+}
+
+NODE_METHODS(ob_ebus_node) = {
+	{ "open",		ob_pci_open		},
+	{ "close",		ob_pci_close		},
+	{ "decode-unit",	ob_ebus_decode_unit	},
+	{ "encode-unit",	ob_ebus_encode_unit	},
+	{ "pci-map-in",		ob_pci_bridge_map_in	},
+	{ "dma-alloc",		ob_pci_dma_alloc	},
+	{ "dma-free",		ob_pci_dma_free		},
+	{ "dma-map-in",		ob_pci_dma_map_in	},
+	{ "dma-map-out",	ob_pci_dma_map_out	},
+	{ "dma-sync",		ob_pci_dma_sync		},
+};
+
 static void pci_set_bus_range(const pci_config_t *config)
 {
 	phandle_t dev = find_dev(config->path);
@@ -711,6 +754,12 @@ int eth_config_cb (const pci_config_t *config)
 int sunhme_config_cb(const pci_config_t *config)
 {
 	phandle_t ph = get_cur_dev();
+#if defined(CONFIG_SPARC64)
+	static const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+
+	set_property(ph, "local-mac-address", (char *)mac, 6);
+	set_property(ph, "mac-address", (char *)mac, 6);
+#endif
 	
 	set_int_property(ph, "hm-rev", 0x21);
 	
@@ -1152,11 +1201,6 @@ int ebus_config_cb(const pci_config_t *config)
     fword("encode-int");
     fword("encode+");
     push_str("reg");
-    fword("property");
-
-    PUSH(0);
-    PUSH(0);
-    push_str("button");
     fword("property");
 
     PUSH(1);
@@ -1829,7 +1873,9 @@ static phandle_t ob_configure_pci_device(const char* parent_path,
 
     switch (class) {
     case PCI_BASE_CLASS_BRIDGE:
-        if (subclass != PCI_SUBCLASS_BRIDGE_HOST) {
+        if (vid == PCI_VENDOR_ID_SUN && did == PCI_DEVICE_ID_SUN_EBUS) {
+            BIND_NODE_METHODS(phandle, ob_ebus_node);
+        } else if (subclass != PCI_SUBCLASS_BRIDGE_HOST) {
             BIND_NODE_METHODS(phandle, ob_pci_bridge_node);
         } else {
             BIND_NODE_METHODS(phandle, ob_pci_bus_node);
@@ -1860,6 +1906,7 @@ static phandle_t ob_configure_pci_device(const char* parent_path,
     if (pci_dev && pci_dev->config_cb) {
         //activate_device(config.path);
         pci_dev->config_cb(&config);
+        ob_pci_reload_device_path(phandle, &config);
     }
 
     /* if devices haven't supplied open/close words then supply them with simple defaults */

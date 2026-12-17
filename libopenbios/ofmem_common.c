@@ -35,7 +35,7 @@ static inline size_t align_size(size_t x, size_t a)
 
 static inline phys_addr_t align_ptr(uintptr_t x, size_t a)
 {
-    return (x + a - 1) & ~(a - 1);
+    return (x + a - 1) & ~(uintptr_t)(a - 1);
 }
 
 static ucell get_ram_size( void )
@@ -621,12 +621,41 @@ ucell ofmem_claim( ucell addr, ucell size, ucell align )
 
 	OFMEM_TRACE("ofmem_claim " FMT_ucellx " " FMT_ucellx " " FMT_ucellx "\n", addr, size, align );
 	virt = phys = 0;
+	addr &= PAGE_MASK;
+	size = (size + offs + PAGE_SIZE - 1) & PAGE_MASK;
 	if( !align ) {
 		if( is_free(addr, size, ofmem->virt_range) &&
 		    is_free(addr, size, ofmem->phys_range) && addr < get_ram_size() ) {
 			ofmem_claim_phys_( addr, size, 0, 0, 0, 0 );
 			ofmem_claim_virt_( addr, size, 0, 0, 0, 0 );
 			virt = phys = addr;
+		} else if( !is_free(addr, size, ofmem->virt_range) &&
+		           addr < get_ram_size() &&
+		           addr + size <= ofmem_arch_get_virt_top() ) {
+			/* A client boot loader may have already claimed/mapped this VA
+			 * via /virtual-memory claim before loading an ELF whose fixed
+			 * claim requires phys == virt (e.g. Solaris 10 sun4u). Reuse a
+			 * containing 4M-aligned VA reservation so /memory available stays
+			 * aligned with the boot loader's kernel segment claims. */
+			range_t *vr;
+
+			for( vr = ofmem->virt_range; vr && vr->start <= addr; vr = vr->next ) {
+				if( addr + size <= vr->start + vr->size )
+					break;
+			}
+			if( !vr ||
+			    (vr->start & (4 * 1024 * 1024 - 1)) ||
+			    (vr->size & (4 * 1024 * 1024 - 1)) ||
+			    vr->start + vr->size > get_ram_size() ||
+			    vr->start + vr->size > ofmem_arch_get_virt_top() ||
+			    !is_free(vr->start, vr->size, ofmem->phys_range) ) {
+				OFMEM_TRACE("**** ofmem_claim failure ***!\n");
+				return -1;
+			}
+			ofmem_unmap( vr->start, vr->size );
+			ofmem_claim_phys_( vr->start, vr->size, 0, 0, 0, 0 );
+			ofmem_map( vr->start, vr->start, vr->size, -1 );
+			return addr + offs;
 		} else {
 			OFMEM_TRACE("**** ofmem_claim failure ***!\n");
 			return -1;
@@ -643,16 +672,6 @@ ucell ofmem_claim( ucell addr, ucell size, ucell align )
 		/* printk("...phys = %08lX, virt = %08lX, size = %08lX\n", phys, virt, size ); */
 	}
 
-	/* align */
-	if( phys & (PAGE_SIZE - 1) ) {
-		size += (phys & (PAGE_SIZE - 1));
-		virt -= (phys & (PAGE_SIZE - 1));
-		phys &= PAGE_MASK;
-	}
-	if( size & (PAGE_SIZE - 1) )
-		size = (size + (PAGE_SIZE - 1)) & PAGE_MASK;
-
-	/* printk("...free memory found... phys: %08lX, virt: %08lX, size %lX\n", phys, virt, size ); */
 	ofmem_map( phys, virt, size, -1 );
 	return virt + offs;
 }
@@ -751,16 +770,13 @@ static int unmap_page_range( ucell virt, ucell size )
 	plink = &ofmem->trans;
 
 	while (*plink && (*plink)->virt < virt+size) {
-		translation_t **plinkentry = plink;
 		translation_t *t = *plink;
-
-		/* move ahead */
-		plink = &t->next;
+		translation_t *next = t->next;
 
 		if (t->virt >= virt && t->virt + t->size <= virt+size) {
 
 			/* unlink entry */
-			*plinkentry = t->next;
+			*plink = next;
 
 			OFMEM_TRACE("unmap_page_range found "
 					FMT_ucellx " -> " FMT_plx " " FMT_ucellx
@@ -771,6 +787,8 @@ static int unmap_page_range( ucell virt, ucell size )
 			ofmem_arch_unmap_pages(t->virt, t->size);
 
 			free((char*)t);
+		} else {
+			plink = &t->next;
 		}
 	}
 
@@ -883,34 +901,37 @@ static void remove_range_( phys_addr_t ea, ucell size, range_t **r )
 {
 	range_t **t, *u;
 
-	/* If not an exact match then split the range */
 	for (t = r; *t; t = &(**t).next) {
-		if (ea > (**t).start && ea < (**t).start + (**t).size - 1) {
-			u = (range_t*)malloc(sizeof(range_t));
-			u->start = ea;
-			u->size = size;
-			u->next = (**t).next;
+		range_t *cur = *t;
+		phys_addr_t rstart = cur->start;
+		phys_addr_t rend = cur->start + cur->size;
 
-			OFMEM_TRACE("remove_range_ splitting range with addr=" FMT_plx
-					" size=" FMT_ucellx " -> addr=" FMT_plx " size=" FMT_ucellx ", "
-					"addr=" FMT_plx " size=" FMT_ucellx "\n",
-					(**t).start, (**t).size, (**t).start, (**t).size - size,
-					u->start, u->size);
+		if (ea >= rend || ea + size <= rstart)
+			continue;
 
-			(**t).size = (**t).size - size;
-			(**t).next = u;
-		}
-	}
-
-	for (t = r; *t; t = &(**t).next) {
-		if (ea >= (**t).start && ea + size <= (**t).start + (**t).size) {
+		if (ea <= rstart && ea + size >= rend) {
 			OFMEM_TRACE("remove_range_ freeing range with addr=" FMT_plx
-					" size=" FMT_ucellx "\n", (**t).start, (**t).size);
-			u = *t;
-			*t = (**t).next;
-			free(u);
-			break;
+					" size=" FMT_ucellx "\n", rstart, cur->size);
+			*t = cur->next;
+			free(cur);
+			return;
 		}
+		if (ea <= rstart) {
+			cur->size = rend - (ea + size);
+			cur->start = ea + size;
+			return;
+		}
+		if (ea + size >= rend) {
+			cur->size = ea - rstart;
+			return;
+		}
+		u = (range_t*)malloc(sizeof(range_t));
+		u->start = ea + size;
+		u->size = rend - (ea + size);
+		u->next = cur->next;
+		cur->size = ea - rstart;
+		cur->next = u;
+		return;
 	}
 }
 

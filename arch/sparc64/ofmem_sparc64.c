@@ -148,43 +148,42 @@ void ofmem_arch_map_pages(phys_addr_t phys, ucell virt, ucell size, ucell mode)
 {
     unsigned long tte_data, currsize;
 
-    /* Install locked tlb entries now */
-    if (mode & SPITFIRE_TTE_LOCKED) {
+    /* aligned to 8k page */
+    size = (size + PAGE_MASK_8K) & ~PAGE_MASK_8K;
 
-        /* aligned to 8k page */
-        size = (size + PAGE_MASK_8K) & ~PAGE_MASK_8K;
-
-        while (size > 0) {
-            currsize = size;
-            if (currsize >= PAGE_SIZE_4M &&
-                (virt & PAGE_MASK_4M) == 0 &&
-                (phys & PAGE_MASK_4M) == 0) {
-                currsize = PAGE_SIZE_4M;
-                tte_data = 6ULL << 60;
-            } else if (currsize >= PAGE_SIZE_512K &&
-                   (virt & PAGE_MASK_512K) == 0 &&
-                   (phys & PAGE_MASK_512K) == 0) {
-                currsize = PAGE_SIZE_512K;
-                tte_data = 4ULL << 60;
-            } else if (currsize >= PAGE_SIZE_64K &&
-                   (virt & PAGE_MASK_64K) == 0 &&
-                   (phys & PAGE_MASK_64K) == 0) {
-                currsize = PAGE_SIZE_64K;
-                tte_data = 2ULL << 60;
-            } else {
-                currsize = PAGE_SIZE_8K;
-                tte_data = 0;
-            }
-
-            tte_data |= phys | mode | SPITFIRE_TTE_VALID;
-
-            itlb_load2(virt, tte_data);
-            dtlb_load2(virt, tte_data);
-    
-            size -= currsize;
-            phys += currsize;
-            virt += currsize;
+    while (size > 0) {
+        currsize = size;
+        if (!(mode & SPITFIRE_TTE_EFFECT) &&
+            currsize >= PAGE_SIZE_4M &&
+            (virt & PAGE_MASK_4M) == 0 &&
+            (phys & PAGE_MASK_4M) == 0) {
+            currsize = PAGE_SIZE_4M;
+            tte_data = 6ULL << 60;
+        } else if (!(mode & SPITFIRE_TTE_EFFECT) &&
+               currsize >= PAGE_SIZE_512K &&
+               (virt & PAGE_MASK_512K) == 0 &&
+               (phys & PAGE_MASK_512K) == 0) {
+            currsize = PAGE_SIZE_512K;
+            tte_data = 4ULL << 60;
+        } else if (!(mode & SPITFIRE_TTE_EFFECT) &&
+               currsize >= PAGE_SIZE_64K &&
+               (virt & PAGE_MASK_64K) == 0 &&
+               (phys & PAGE_MASK_64K) == 0) {
+            currsize = PAGE_SIZE_64K;
+            tte_data = 2ULL << 60;
+        } else {
+            currsize = PAGE_SIZE_8K;
+            tte_data = 0;
         }
+
+        tte_data |= phys | mode | SPITFIRE_TTE_VALID;
+
+        itlb_load2(virt, tte_data);
+        dtlb_load2(virt, tte_data);
+
+        size -= currsize;
+        phys += currsize;
+        virt += currsize;
     }
 }
 
@@ -217,25 +216,65 @@ ucell ofmem_arch_io_translation_mode( phys_addr_t phys )
 }
 
 /* Architecture-specific OFMEM helpers */
+static void
+tte_pagesize(const translation_t *t, unsigned long va,
+	     unsigned long *base, unsigned long *sz)
+{
+	unsigned long b;
+
+	*base = va & ~PAGE_MASK_8K;
+	*sz = 0;
+
+	if (t->mode & SPITFIRE_TTE_EFFECT)
+		return;
+
+	if (((t->phys ^ t->virt) & PAGE_MASK_4M) == 0) {
+		b = va & ~PAGE_MASK_4M;
+		if (b >= t->virt && b + PAGE_SIZE_4M <= t->virt + t->size) {
+			*base = b;
+			*sz = 3;
+			return;
+		}
+	}
+	if (((t->phys ^ t->virt) & PAGE_MASK_512K) == 0) {
+		b = va & ~PAGE_MASK_512K;
+		if (b >= t->virt && b + PAGE_SIZE_512K <= t->virt + t->size) {
+			*base = b;
+			*sz = 2;
+			return;
+		}
+	}
+	if (((t->phys ^ t->virt) & PAGE_MASK_64K) == 0) {
+		b = va & ~PAGE_MASK_64K;
+		if (b >= t->virt && b + PAGE_SIZE_64K <= t->virt + t->size) {
+			*base = b;
+			*sz = 1;
+		}
+	}
+}
+
 unsigned long
 find_tte(unsigned long va)
 {
 	translation_t *t = *g_ofmem_translations;
 	unsigned long tte_data;
-	
+
 	/* Search the ofmem linked list for this virtual address */
 	while (t != NULL) {
 		/* Find the correct range */
 		if (va >= t->virt && va < (t->virt + t->size)) {
+			unsigned long base, sz;
 
-			/* valid tte, 8k size */
-			tte_data = SPITFIRE_TTE_VALID;
+			tte_pagesize(t, va, &base, &sz);
+
+			/* valid tte, largest page size fitting this range */
+			tte_data = SPITFIRE_TTE_VALID | (sz << 61);
 
 			/* mix in phys address mode */
 			tte_data |= t->mode;
 
 			/* mix in page physical address = t->phys + offset */
-			tte_data |= t->phys + (va - t->virt);
+			tte_data |= (t->phys + (base - t->virt)) & ~PAGE_MASK_8K;
 
 			/* return tte_data */
 			return tte_data;
