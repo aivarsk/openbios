@@ -225,6 +225,7 @@ dtlb_miss_handler(unsigned long *trap_ctx)
 
 	if (tte_data && tte_data != -1) {
 		/* Update MMU */
+		faultva &= ~((8192UL << (3 * ((tte_data >> 61) & 3))) - 1);
 		dtlb_load2(faultva, tte_data);
 	} else {
 		/* If we got here, there was no translation so fail */
@@ -285,6 +286,7 @@ itlb_miss_handler(unsigned long *trap_ctx)
 
 	if (tte_data && tte_data != -1) {
 		/* Update MMU */
+		faultva &= ~((8192UL << (3 * ((tte_data >> 61) & 3))) - 1);
 		itlb_load2(faultva, tte_data);
 	} else {
 		/* If we got here, there was no translation so fail */
