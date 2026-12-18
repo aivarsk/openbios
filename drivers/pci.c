@@ -677,9 +677,9 @@ static int pcicmu_configure(phandle_t dev)
         props[8] = 0x1fe;
         props[9] = 0x3000000;
         props[10] = 0x0;
-        props[11] = 0x2000;
+        props[11] = 0x10000;
         props[12] = 0x1fe;
-        props[13] = 0x3002000;
+        props[13] = 0x3010000;
         props[14] = 0x0;
         props[15] = 0x1000;
         set_property(dev, "reg", (char *)props, 16 * sizeof(props[0]));
@@ -695,8 +695,9 @@ static int pcicmu_configure(phandle_t dev)
 
         set_bool_property(dev, "no-streaming-cache");
 
-        props[0] = 0;
+        props[0] = 0x1f;
         set_property(dev, "portid", (char *)props, sizeof(props[0]));
+        props[0] = 0;
         set_property(dev, "board#", (char *)props, sizeof(props[0]));
         props[0] = 1;
         set_property(dev, "#upa-interrupt-proxies", (char *)props,
